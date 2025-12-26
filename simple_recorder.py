@@ -57,23 +57,22 @@ class SimpleRecorder:
         
         # Directories - use user data folder for DMG distribution
         import os
-        
+
         # Detect if running from app bundle (DMG install) or development
         current_path = Path(__file__).parent
         if "StenoAI.app" in str(current_path) or "Applications" in str(current_path):
             # DMG/Production: Use Application Support folder
             app_support = Path.home() / "Library" / "Application Support" / "stenoai"
-            self.recordings_dir = app_support / "recordings"
-            self.transcripts_dir = app_support / "transcripts" 
+            self.recordings_dir = app_support / "recordings"  # Temp storage, deleted after processing
             self.output_dir = app_support / "output"
         else:
             # Development: Use project relative paths
-            self.recordings_dir = Path("recordings")
-            self.transcripts_dir = Path("transcripts") 
+            self.recordings_dir = Path("recordings")  # Temp storage, deleted after processing
             self.output_dir = Path("output")
-        
+
         # Create directories (including parent directories)
-        for dir_path in [self.recordings_dir, self.transcripts_dir, self.output_dir]:
+        # Note: recordings_dir is temp storage only - files deleted after processing
+        for dir_path in [self.recordings_dir, self.output_dir]:
             dir_path.mkdir(parents=True, exist_ok=True)
         
         # State file
@@ -200,25 +199,9 @@ class SimpleRecorder:
         else:
             transcript_text = str(transcript_result)
         
-        # Save transcript
-        transcript_path = self.transcripts_dir / f"{audio_path.stem}_transcript.txt"
-        transcript_content = f"""Session: {session_name}
-File: {audio_path.name}
-Date: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
-
-{'='*60}
-
-{transcript_text}
-"""
-        
-        with open(transcript_path, 'w') as f:
-            f.write(transcript_content)
-        
-        print(f"📄 Transcript saved: {transcript_path}")
-        
+        # Transcript kept in memory only - not saved to disk for privacy
         return {
             "audio_file": str(audio_path),
-            "transcript_file": str(transcript_path), 
             "transcript_text": transcript_text,
             "session_name": session_name
         }
@@ -338,8 +321,6 @@ Transcript:
         complete_data = {
             "session_info": {
                 "name": session_name,
-                "audio_file": str(audio_path),
-                "transcript_file": transcript_data["transcript_file"],
                 "summary_file": str(summary_path),
                 "processed_at": datetime.now().isoformat(),
                 "duration_seconds": int(duration_seconds) if 'duration_seconds' in locals() else None,
@@ -347,7 +328,7 @@ Transcript:
             },
             "summary": summary_data.get("summary", "") or "",
             "participants": summary_data.get("participants", []) or [],
-            "key_points": summary_data.get("key_points", []) or [], 
+            "key_points": summary_data.get("key_points", []) or [],
             "action_items": summary_data.get("action_items", []) or [],
             "transcript": transcript_data["transcript_text"]
         }
@@ -438,7 +419,6 @@ def start(session_name):
                             result = loop.run_until_complete(recorder.process_recording(final_path, session_name))
                             
                             print("✅ Complete processing finished!")
-                            print(f"📄 Transcript: {result['session_info']['transcript_file']}")  
                             print(f"📋 Summary: {result['session_info']['summary_file']}")
                             print(f"📊 Meeting: {result['session_info']['name']}")
                             
@@ -551,7 +531,6 @@ def process(audio_file, name):
             result = await recorder.process_recording(audio_file, name)
             
             print("SUCCESS: Processing complete!")
-            print(f"Transcript: {result['session_info']['transcript_file']}")
             print(f"Summary: {result['session_info']['summary_file']}")
             
         except Exception as e:
@@ -566,26 +545,24 @@ def status():
     """Show recorder status"""
     recorder = SimpleRecorder()
     state = recorder.get_state()
-    
+
     print("🎙️ Steno Recorder Status")
     print("=" * 25)
-    
+
     if state.get("recording"):
         print("STATUS: RECORDING")
         print(f"Session: {state.get('session_name')}")
-        print(f"File: {state.get('current_file')}")
         print(f"Started: {state.get('start_time')}")
     else:
         print("STATUS: READY")
-    
-    # Show recent recordings
-    recordings = list(recorder.recordings_dir.glob("*.wav"))
-    if recordings:
-        recent = sorted(recordings, key=lambda x: x.stat().st_mtime, reverse=True)[:3]
-        print(f"\nRecent recordings ({len(recordings)} total):")
-        for recording in recent:
-            size_mb = recording.stat().st_size / (1024 * 1024)
-            print(f"  • {recording.name} ({size_mb:.1f}MB)")
+
+    # Show recent summaries
+    summaries = list(recorder.output_dir.glob("*_summary.json"))
+    if summaries:
+        recent = sorted(summaries, key=lambda x: x.stat().st_mtime, reverse=True)[:3]
+        print(f"\nRecent meetings ({len(summaries)} total):")
+        for summary in recent:
+            print(f"  - {summary.stem.replace('_summary', '')}")
 
 
 @cli.command()
@@ -633,7 +610,6 @@ def record(duration, session_name):
                             result = loop.run_until_complete(recorder.process_recording(final_path, session_name))
                             
                             print("✅ Complete processing finished!")
-                            print(f"📄 Transcript: {result['session_info']['transcript_file']}")  
                             print(f"📋 Summary: {result['session_info']['summary_file']}")
                             print(f"📊 Meeting: {result['session_info']['name']}")
                             
@@ -701,7 +677,6 @@ def record(duration, session_name):
         async def process_recording():
             result = await recorder.process_recording(final_path, session_name)
             print("✅ Processing complete!")
-            print(f"📄 Transcript: {result['session_info']['transcript_file']}")  
             print(f"📋 Summary: {result['session_info']['summary_file']}")
             
             # Show quick preview
@@ -979,15 +954,13 @@ def setup_check():
         # DMG/Production: Use Application Support folder
         app_support = Path.home() / "Library" / "Application Support" / "stenoai"
         base_dirs = {
-            "recordings": app_support / "recordings",
-            "transcripts": app_support / "transcripts", 
+            "recordings": app_support / "recordings",  # Temp storage only
             "output": app_support / "output"
         }
     else:
         # Development: Use project relative paths
         base_dirs = {
-            "recordings": Path("recordings"),
-            "transcripts": Path("transcripts"), 
+            "recordings": Path("recordings"),  # Temp storage only
             "output": Path("output")
         }
     
